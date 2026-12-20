@@ -113,9 +113,15 @@ without a phone.
    find where it first drops bytes. The car's stream is about 500 B/s at 10 Hz
    (up to about 2.6 kB/s at 40 Hz with every channel), so this should have wide
    margin; the point is to know the number, not to guess it.
-3. **Backpressure and loss:** decide what happens when the phone is slow or
-   gone: buffer a bounded amount and drop the oldest, never block the serial
-   side. Count and report dropped bytes.
+3. **Backpressure and loss** (decided 2026-12-20, for the real-time dashboard):
+   - Car to phone: latest wins. Small bounded buffer, drop the oldest, never
+     block the serial side; the phone discards frames failing CRC-16.
+   - Phone to car: never drop. Bluetooth flow control holds the phone back
+     when the relay's buffer is nearly full.
+   - Both need direct `esp_spp` calls instead of `BluetoothSerial` (callback
+     mode cannot pause incoming data; its 32-packet send queue is hidden).
+     See README "Intended policy".
+   Count and report dropped bytes.
 4. **Connection handling:** survive the phone disconnecting and reconnecting
    without a reboot; keep the serial side running while nobody is connected.
 5. A line-based status on the USB port (connected, bytes each way, drops), kept

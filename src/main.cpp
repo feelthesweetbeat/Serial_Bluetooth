@@ -37,6 +37,7 @@ static std::atomic<uint32_t> uartRxErrors{0}; // serial in, UART overflow events
 static uint32_t btToUart = 0;              // written to the serial port
 static uint32_t uartToBt = 0;              // sent over Bluetooth
 static uint32_t uartNoClient = 0;          // serial in, discarded: no client
+static uint32_t btTxDropped = 0;           // serial in, Bluetooth queue full
 
 void setup() {
   Serial.setRxBufferSize(USB_UPDATE_RX_BUFFER);
@@ -94,7 +95,11 @@ static void pumpUartToBt() {
   if (n > (int)sizeof(buf)) n = sizeof(buf);
   n = uart.read(buf, n);
   if (bt.hasClient()) {
-    uartToBt += bt.write(buf, n);
+    // BluetoothSerial queues up to 32 packets; when full it waits up to 1 s,
+    // then refuses the block (returns 0).
+    size_t sent = bt.write(buf, n);
+    uartToBt += sent;
+    if (sent < (size_t)n) btTxDropped += n - sent;
   } else {
     uartNoClient += n;
   }
@@ -119,10 +124,10 @@ void loop() {
     lastBeat = millis();
     Serial.printf(
         "relay: up %lus, %s, bt->uart %lu, uart->bt %lu, dropped bt %lu, "
-        "uart overflows %lu, uart no-client %lu\n",
+        "dropped bt-tx %lu, uart overflows %lu, uart no-client %lu\n",
         (unsigned long)(millis() / 1000), bt.hasClient() ? "connected" : "idle",
         (unsigned long)btToUart, (unsigned long)uartToBt,
-        (unsigned long)btRxDropped.load(), (unsigned long)uartRxErrors.load(),
-        (unsigned long)uartNoClient);
+        (unsigned long)btRxDropped.load(), (unsigned long)btTxDropped,
+        (unsigned long)uartRxErrors.load(), (unsigned long)uartNoClient);
   }
 }
