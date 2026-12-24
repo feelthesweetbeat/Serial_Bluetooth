@@ -119,9 +119,9 @@ build without the updater, needs the BOOT/RESET buttons (see
 | 0 Out of the box | Done |
 | 1 Toolchain | Done |
 | 2 Pairing and echo | Done; PIN behaviour and range reconnect not recorded |
-| 3 Loopback | Passes; jumper-removed check pending |
-| 4 Generic and solid | To do: latest-wins and flow control, throughput, soak test |
-| 5 The car | To do |
+| 3 Loopback | Done |
+| 4 Generic and solid | 1-hour soak passed; to do: throughput, latest-wins, flow control |
+| 5 The car | Bench test done: live frames 100/100 CRCs valid, `SCHEMA` reply complete |
 
 ## Licence
 

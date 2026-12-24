@@ -9,11 +9,13 @@
 
 #include <Arduino.h>
 #include <BluetoothSerial.h>
+#include <esp_bt.h>
 #include <esp_ota_ops.h>
 #include <freertos/stream_buffer.h>
 
 #include <atomic>
 
+#include "bt_diag.h"
 #include "relay_config.h"
 #include "usb_update.h"
 
@@ -23,6 +25,10 @@ static HardwareSerial &uart = Serial2;
 // Set from the Bluetooth task, read in loop(); loop() does the printing.
 static volatile bool sawConnect = false;
 static volatile bool sawDisconnect = false;
+
+// Worst case since the last status line, for telling where a delay arose.
+static uint32_t uartGapMax = 0;   // ms with nothing from the serial port
+static uint32_t btWriteMax = 0;   // ms stuck handing a block to Bluetooth
 
 // Bytes from Bluetooth, waiting for the serial port. Filled by the Bluetooth
 // task (onData), drained by loop(). BluetoothSerial's own RX queue is only
@@ -66,12 +72,17 @@ void setup() {
     if (put < len) btRxDropped += len - put;
   });
 
+  btDiagBegin();
   BTStatus st = bt.begin(RELAY_BT_NAME);
   if (!st) {
     Serial.printf("relay: Bluetooth start FAILED: %s\n", st.toString());
   } else {
     Serial.printf("relay: Bluetooth up as \"%s\", address %s\n", RELAY_BT_NAME,
                   bt.getAddress().toString(true).c_str());
+    // The radio otherwise sleeps between transfers. The relay is never on a
+    // battery, and late data blanks the driver's display.
+    esp_err_t err = esp_bt_sleep_disable();
+    Serial.printf("relay: Bluetooth modem sleep off: %s\n", esp_err_to_name(err));
   }
 }
 
@@ -91,13 +102,18 @@ static void pumpBtToUart() {
 static void pumpUartToBt() {
   uint8_t buf[512];
   int n = uart.available();
+  static uint32_t lastByte = 0;
+  if (lastByte && millis() - lastByte > uartGapMax) uartGapMax = millis() - lastByte;
   if (n <= 0) return;
+  lastByte = millis();
   if (n > (int)sizeof(buf)) n = sizeof(buf);
   n = uart.read(buf, n);
   if (bt.hasClient()) {
     // BluetoothSerial queues up to 32 packets; when full it waits up to 1 s,
     // then refuses the block (returns 0).
+    uint32_t t0 = millis();
     size_t sent = bt.write(buf, n);
+    if (millis() - t0 > btWriteMax) btWriteMax = millis() - t0;
     uartToBt += sent;
     if (sent < (size_t)n) btTxDropped += n - sent;
   } else {
@@ -109,6 +125,7 @@ void loop() {
   usbControlPoll();
   pumpBtToUart();
   pumpUartToBt();
+  btDiagPoll();
 
   if (sawConnect) {
     sawConnect = false;
@@ -124,10 +141,15 @@ void loop() {
     lastBeat = millis();
     Serial.printf(
         "relay: up %lus, %s, bt->uart %lu, uart->bt %lu, dropped bt %lu, "
-        "dropped bt-tx %lu, uart overflows %lu, uart no-client %lu\n",
+        "dropped bt-tx %lu, uart overflows %lu, uart no-client %lu, "
+        "clients %d, rssi %d, uart gap %lu ms, bt write %lu ms\n",
         (unsigned long)(millis() / 1000), bt.hasClient() ? "connected" : "idle",
         (unsigned long)btToUart, (unsigned long)uartToBt,
         (unsigned long)btRxDropped.load(), (unsigned long)btTxDropped,
-        (unsigned long)uartRxErrors.load(), (unsigned long)uartNoClient);
+        (unsigned long)uartRxErrors.load(), (unsigned long)uartNoClient,
+        btDiagClients(), btDiagTakeWorstRssi(), (unsigned long)uartGapMax,
+        (unsigned long)btWriteMax);
+    uartGapMax = 0;
+    btWriteMax = 0;
   }
 }
